@@ -7,6 +7,16 @@ import type TextMeasurer from "./utils/text-measurer";
 import type { PreparedNode } from "./utils/text-measurer";
 import { CJK_RE } from "./utils/text-measurer";
 
+const TEXT_FILTER: NodeFilter = {
+	acceptNode(node: Node): number {
+		if ((node as Text).data.trim().length > 0) {
+			return NodeFilter.FILTER_ACCEPT;
+		} else {
+			return NodeFilter.FILTER_REJECT;
+		}
+	}
+};
+
 /**
  * Map text locations to CFI ranges
  * @class
@@ -114,17 +124,7 @@ class Mapping {
 	 * @return {*} returns the result of the walk function
 	 */
 	walk(root: Node, func: (node: Node) => Node | undefined): Node | undefined {
-		const filter: NodeFilter = {
-			acceptNode(node: Node): number {
-				if ((node as Text).data.trim().length > 0) {
-					return NodeFilter.FILTER_ACCEPT;
-				} else {
-					return NodeFilter.FILTER_REJECT;
-				}
-			}
-		};
-
-		const treeWalker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, filter);
+		const treeWalker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, TEXT_FILTER);
 		let node;
 		let result;
 		while ((node = treeWalker.nextNode())) {
@@ -485,12 +485,12 @@ class Mapping {
 		// visual-position mapping. Iterating in document order mirrors the
 		// walk in findStart/findEnd, so first-match semantics are preserved.
 		//
-		// Edge guard: if the match lands at the window's left edge with
-		// lo > 0, we cannot invoke right/bottom monotonicity to rule out an
-		// earlier match outside the window. Return null to trigger the DOM
-		// walk fallback. (For end mode, the same guard applies — by
-		// monotonicity, the first node where right > end is also the
-		// leftmost match in document order.)
+		// `prepared` is cached until the view is cleared, so nodes added or
+		// removed since then make its neighbours differ from the walk's. A
+		// match only stands if the walk node right
+		// before it was seen to miss in this window (or it is the walk's first
+		// node): right/bottom monotonicity then rules out every earlier node.
+		// Otherwise return null to trigger the DOM walk fallback.
 		const WINDOW_RADIUS = 3;
 		const lo = Math.max(0, idx - WINDOW_RADIUS);
 		const hi = Math.min(prepared.length - 1, idx + WINDOW_RADIUS);
@@ -498,90 +498,81 @@ class Mapping {
 		let prevNode: Text | null = null;
 		let prevElPos: DOMRect | null = null;
 
+		const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT, TEXT_FILTER);
+		const walkNext = (node: Node): Node | null => {
+			walker.currentNode = node;
+			return walker.nextNode();
+		};
+		const isFirstMatch = (node: Text): boolean =>
+			prevNode ? walkNext(prevNode) === node : lo === 0 && walkNext(root) === node;
+
 		for (let ci = lo; ci <= hi; ci++) {
 			const candidate = prepared[ci]!;
 			const elPos = nodeBounds(candidate.node);
 
-			// Edge guard: match at the left edge of the window with lo > 0
-			// means we cannot invoke monotonicity to rule out an earlier
-			// match outside the window — fall back to the DOM walk.
-			const atLeftEdge = ci === lo && lo > 0;
-
 			if (this.horizontal && this.direction === "ltr") {
 				if (mode === "start") {
 					if ((elPos.left >= start && elPos.left <= end) || elPos.right > start) {
-						if (atLeftEdge) return null;
-						return { node: candidate.node, nodePos: elPos };
+						return isFirstMatch(candidate.node) ? { node: candidate.node, nodePos: elPos } : null;
 					}
 				} else {
 					// Round to mirror findEnd's walk semantics on fractional pixel coords
 					const left = Math.round(elPos.left);
 					const right = Math.round(elPos.right);
 					if (left > end) {
-						if (prevNode && prevElPos) {
+						if (prevNode && prevElPos && isFirstMatch(candidate.node)) {
 							return { node: prevNode, nodePos: prevElPos };
 						}
 						return null;
 					} else if (right > end) {
-						if (atLeftEdge) return null;
-						return { node: candidate.node, nodePos: elPos };
-					} else {
-						prevNode = candidate.node;
-						prevElPos = elPos;
+						return isFirstMatch(candidate.node) ? { node: candidate.node, nodePos: elPos } : null;
 					}
 				}
 			} else if (this.horizontal && this.direction === "rtl") {
 				if (mode === "start") {
 					if ((elPos.right <= end && elPos.right >= start) || elPos.left < end) {
-						if (atLeftEdge) return null;
-						return { node: candidate.node, nodePos: elPos };
+						return isFirstMatch(candidate.node) ? { node: candidate.node, nodePos: elPos } : null;
 					}
 				} else {
 					const left = Math.round(elPos.left);
 					const right = Math.round(elPos.right);
 					if (right < start) {
-						if (prevNode && prevElPos) {
+						if (prevNode && prevElPos && isFirstMatch(candidate.node)) {
 							return { node: prevNode, nodePos: prevElPos };
 						}
 						return null;
 					} else if (left < start) {
-						if (atLeftEdge) return null;
-						return { node: candidate.node, nodePos: elPos };
-					} else {
-						prevNode = candidate.node;
-						prevElPos = elPos;
+						return isFirstMatch(candidate.node) ? { node: candidate.node, nodePos: elPos } : null;
 					}
 				}
 			} else {
 				if (mode === "start") {
 					if ((elPos.top >= start && elPos.top <= end) || elPos.bottom > start) {
-						if (atLeftEdge) return null;
-						return { node: candidate.node, nodePos: elPos };
+						return isFirstMatch(candidate.node) ? { node: candidate.node, nodePos: elPos } : null;
 					}
 				} else {
 					const top = Math.round(elPos.top);
 					const bottom = Math.round(elPos.bottom);
 					if (top > end) {
-						if (prevNode && prevElPos) {
+						if (prevNode && prevElPos && isFirstMatch(candidate.node)) {
 							return { node: prevNode, nodePos: prevElPos };
 						}
 						return null;
 					} else if (bottom > end) {
-						if (atLeftEdge) return null;
-						return { node: candidate.node, nodePos: elPos };
-					} else {
-						prevNode = candidate.node;
-						prevElPos = elPos;
+						return isFirstMatch(candidate.node) ? { node: candidate.node, nodePos: elPos } : null;
 					}
 				}
 			}
+
+			prevNode = candidate.node;
+			prevElPos = elPos;
 		}
 
 		// Loop ended without a match. For end mode, if every node in the
-		// window was fully before end AND the window reaches the last
-		// prepared node, the last prev is the correct answer (the column
-		// contains the rest of the document). Otherwise fall back.
-		if (mode === "end" && prevNode && prevElPos && hi === prepared.length - 1) {
+		// window was fully before end AND the last one is the walk's last
+		// node, the last prev is the correct answer (the column contains the
+		// rest of the document). Otherwise fall back.
+		if (mode === "end" && prevNode && prevElPos && hi === prepared.length - 1 && root.contains(prevNode) && walkNext(prevNode) === null) {
 			return { node: prevNode, nodePos: prevElPos };
 		}
 

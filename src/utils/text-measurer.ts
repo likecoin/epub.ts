@@ -171,13 +171,15 @@ class TextMeasurer {
 	 * Prepare phase: measure all text nodes under a root element.
 	 * Returns PreparedNode[] with cumulative widths for binary search.
 	 *
-	 * Text nodes whose parent has exotic CSS (letter-spacing, word-spacing,
-	 * text-indent) are skipped — the caller should fall back to DOM Range
-	 * measurement for those.
+	 * The result lists every text node the DOM walk in Mapping visits, in
+	 * the same order. Nodes whose parent has exotic CSS (letter-spacing,
+	 * word-spacing, text-indent) or no computed `font` shorthand are measured
+	 * for the node-level estimate only: getPreparedNode() does not return
+	 * them, so the caller falls back to DOM Range measurement inside them.
 	 *
 	 * @param root The container element (usually document.body)
 	 * @param win The window object for getComputedStyle
-	 * @returns PreparedNode[] with entries for measurable text nodes (may be empty)
+	 * @returns PreparedNode[] with one entry per non-blank text node (may be empty)
 	 */
 	prepare(root: Element, win: Window): PreparedNode[] {
 		const cached = this._preparedCache.get(root);
@@ -203,10 +205,12 @@ class TextMeasurer {
 				style = win.getComputedStyle(parent);
 				styleCache.set(parent, style);
 			}
-			if (hasExoticTextCSS(style)) continue;
+			const exotic = hasExoticTextCSS(style);
 
-			const font = style.font;
-			if (!font) continue;
+			// `font` computes to "" when a longhand the shorthand cannot express
+			// is set (font-variant-numeric, font-kerning, font-feature-settings, ...).
+			const measurable = !exotic && !!style.font;
+			const font = style.font || `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
 
 			const text = textNode.data;
 			const segments = this.segmentText(text);
@@ -233,7 +237,7 @@ class TextMeasurer {
 				cumDocWidth: 0,
 			};
 			result.push(preparedNode);
-			this._nodeIndex.set(textNode, preparedNode);
+			if (measurable) this._nodeIndex.set(textNode, preparedNode);
 		}
 
 		// Compute cumulative document-level widths for node-level binary search

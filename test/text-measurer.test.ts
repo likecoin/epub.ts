@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import TextMeasurer from "../src/utils/text-measurer";
 
 describe("TextMeasurer", () => {
@@ -197,6 +197,45 @@ describe("TextMeasurer", () => {
 				expect(measurer.hasExoticCSS(text, window)).toBe(false);
 			} finally {
 				document.body.removeChild(p);
+			}
+		});
+	});
+
+	describe("prepare()", () => {
+		it("should list every text node the DOM walk visits, and index only the measurable ones", () => {
+			const root = document.createElement("div");
+			const para = (text: string, css: string): Text => {
+				const p = document.createElement("p");
+				p.style.cssText = "font: 16px serif;" + css;
+				p.textContent = text;
+				root.appendChild(p);
+				return p.firstChild as Text;
+			};
+			const plain = para("plain", "");
+			const indented = para("indented", "text-indent: 24px");
+			const spaced = para("spaced", "letter-spacing: 1px");
+			root.appendChild(document.createTextNode("  \n"));
+			document.body.appendChild(root);
+			// A font longhand the shorthand cannot express: browsers then
+			// compute `font` as the empty string.
+			const noShorthand = para("old-style 1847", "");
+			const realGetComputedStyle = window.getComputedStyle.bind(window);
+			const styleSpy = vi.spyOn(window, "getComputedStyle").mockImplementation((el: Element) => {
+				const style = realGetComputedStyle(el);
+				if (el !== noShorthand.parentElement) return style;
+				return new Proxy(style, { get: (target, prop) => prop === "font" ? "" : Reflect.get(target, prop) });
+			});
+
+			try {
+				const prepared = measurer.prepare(root, window);
+				expect(prepared.map(p => p.node)).toEqual([plain, indented, spaced, noShorthand]);
+				expect(measurer.getPreparedNode(plain)).toBe(prepared[0]);
+				expect(measurer.getPreparedNode(indented)).toBeNull();
+				expect(measurer.getPreparedNode(spaced)).toBeNull();
+				expect(measurer.getPreparedNode(noShorthand)).toBeNull();
+			} finally {
+				styleSpy.mockRestore();
+				document.body.removeChild(root);
 			}
 		});
 	});
