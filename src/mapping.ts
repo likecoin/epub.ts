@@ -419,17 +419,24 @@ class Mapping {
 		const doc = textNode.ownerDocument!;
 		const len = textNode.data.length;
 
+		const segmentRange = (i: number): Range => {
+			const nextSeg = segments[i + 1];
+			const range = doc.createRange();
+			range.setStart(textNode, Math.min(segments[i]!.charOffset, len));
+			range.setEnd(textNode, Math.min(nextSeg ? nextSeg.charOffset : len, len));
+			return range;
+		};
+
 		// Try the found segment, then the next one (target may fall mid-segment
 		// due to CSS column breaks or justification shifting the boundary)
 		for (let i = segIdx; i < segments.length && i <= segIdx + 1; i++) {
-			const seg = segments[i]!;
-			const nextSeg = segments[i + 1];
+			const range = segmentRange(i);
+			if (!verifyFn(range.getBoundingClientRect())) continue;
 
-			const range = doc.createRange();
-			range.setStart(textNode, Math.min(seg.charOffset, len));
-			range.setEnd(textNode, Math.min(nextSeg ? nextSeg.charOffset : len, len));
-
-			if (verifyFn(range.getBoundingClientRect())) return range;
+			// Widths ignore line wrapping, so the estimate can land past the
+			// first match. Only trust it if the segment before it misses.
+			if (i === segIdx && i > 0 && verifyFn(segmentRange(i - 1).getBoundingClientRect())) return null;
+			return range;
 		}
 
 		return null;

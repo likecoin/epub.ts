@@ -478,6 +478,38 @@ describe("Mapping", () => {
 		});
 	});
 
+	describe("_canvasFindRange fast path", () => {
+		it("should agree with the DOM walk when the estimate lands past the first word on the page", () => {
+			// "a0" ends page one's last line; "b1" onwards open page two. The
+			// unwrapped width estimate points at "b3".
+			const words = ["a0", "b1", "b2", "b3", "b4"];
+			const p = document.createElement("p");
+			p.style.font = "16px serif";
+			p.textContent = words.join(" ");
+			document.body.appendChild(p);
+			const text = p.firstChild as Text;
+			const wordLeft = [800, 1050, 1150, 1250, 1350];
+			const rectSpy = vi.spyOn(Range.prototype, "getBoundingClientRect").mockImplementation(function (this: Range): DOMRect {
+				const left = wordLeft[Math.floor(this.startOffset / 3)]!;
+				return { left, right: left + 50, top: 0, bottom: 20 } as DOMRect;
+			});
+			const measurer = new TextMeasurer();
+			const measureSpy = vi.spyOn(measurer, "measureText").mockImplementation(t => t === " " ? 0 : 60);
+			const mapping = new Mapping(createMockLayout(), "ltr", "horizontal", false, measurer);
+			const nodePos = { left: 800, right: 1400, top: 0, bottom: 20 } as DOMRect;
+			try {
+				const start = mapping.findTextStartRange(text, 1000, 2000, nodePos);
+				const walk = mapping.findTextStartRange(text, 1000, 2000);
+				expect(walk.startOffset).toBe(3);
+				expect(start.startOffset).toBe(walk.startOffset);
+			} finally {
+				rectSpy.mockRestore();
+				measureSpy.mockRestore();
+				document.body.removeChild(p);
+			}
+		});
+	});
+
 	describe("_canvasFindNode fast path", () => {
 		it("should return null when no measurer is set", () => {
 			const mapping = new Mapping(createMockLayout(), "ltr", "horizontal");
