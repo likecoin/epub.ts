@@ -566,10 +566,11 @@ describe("Mapping", () => {
 		// Helper to stand up a mapping + measurer with controlled geometry in jsdom.
 		// Stubs: Range.getBoundingClientRect (returns rects from data-left/right),
 		// docEl.scrollWidth/scrollHeight (non-zero), and measurer.prepare (returns
-		// one PreparedNode per text node with monotonic cumDocWidth).
+		// one PreparedNode per text node with monotonic cumDocWidth, leaving out
+		// specs with prepared: false the way prepare() skips unmeasurable nodes).
 		function setupFastPath(
 			direction: "ltr" | "rtl",
-			specs: { text: string; left: number; right: number }[],
+			specs: { text: string; left: number; right: number; prepared?: boolean }[],
 			scrollWidth = 1000,
 		): { mapping: Mapping; container: HTMLElement; textNodes: Text[]; restore: () => void } {
 			const container = document.createElement("div");
@@ -601,7 +602,7 @@ describe("Mapping", () => {
 			const measurer = new TextMeasurer();
 			const prepareSpy = vi.spyOn(measurer, "prepare").mockImplementation(() => {
 				let cum = 0;
-				return textNodes.map(node => {
+				return textNodes.filter((_, i) => specs[i]!.prepared !== false).map(node => {
 					cum += 100;
 					return { node, segments: [], totalWidth: 100, font: "16px serif", cumDocWidth: cum };
 				});
@@ -718,6 +719,77 @@ describe("Mapping", () => {
 			try {
 				const result = (mapping as any)._canvasFindNode(container, 900, 1000, "start");
 				expect(result).toBeNull();
+			} finally {
+				restore();
+			}
+		});
+
+		it("should agree with the DOM walk when prepare() skipped nodes between candidates", () => {
+			// Three 1000px pages. The walk visits every text node; the fast path
+			// only sees the prepared ones, so each page's true first and last
+			// node is one it never measured.
+			const skipped = (left: number, right: number): { text: string; left: number; right: number; prepared: boolean } =>
+				({ text: "indented", left, right, prepared: false });
+			const { mapping, container, textNodes, restore } = setupFastPath("ltr", [
+				skipped(50, 950),
+				{ text: "p1", left: 50, right: 950 },
+				skipped(50, 950),
+				skipped(1050, 1950),
+				skipped(1050, 1950),
+				{ text: "p5", left: 1300, right: 1700 },
+				{ text: "p6", left: 1300, right: 1700 },
+				skipped(1050, 1950),
+				skipped(2050, 2950),
+				{ text: "p9", left: 2050, right: 2950 },
+			], 3000);
+			try {
+				const pages: [number, number, number, number][] = [
+					[0, 1000, 0, 2],
+					[1000, 2000, 3, 7],
+					[2000, 3000, 8, 9],
+				];
+				for (const [start, end, first, last] of pages) {
+					const walkStart = mapping.findStart(container, start, end, undefined, true);
+					const walkEnd = mapping.findEnd(container, start, end, undefined, true);
+					expect(walkStart.startContainer).toBe(textNodes[first]);
+					expect(walkEnd.endContainer).toBe(textNodes[last]);
+
+					const fastStart = mapping.findStart(container, start, end);
+					const fastEnd = mapping.findEnd(container, start, end);
+					expect(fastStart.startContainer).toBe(walkStart.startContainer);
+					expect(fastStart.startOffset).toBe(walkStart.startOffset);
+					expect(fastEnd.endContainer).toBe(walkEnd.endContainer);
+					expect(fastEnd.endOffset).toBe(walkEnd.endOffset);
+				}
+			} finally {
+				restore();
+			}
+		});
+
+		it("should fall back at the end of the chapter when a node was added after prepare()", () => {
+			const { mapping, container, textNodes, restore } = setupFastPath("ltr", Array.from({ length: 10 }, () =>
+				({ text: "before", left: 100, right: 400 })));
+			try {
+				const p = document.createElement("p");
+				p.setAttribute("data-left", "500");
+				p.setAttribute("data-right", "800");
+				const late = p.appendChild(document.createTextNode("late"));
+				container.appendChild(p);
+				expect(textNodes).not.toContain(late);
+				expect((mapping as any)._canvasFindNode(container, 0, 900, "end")).toBeNull();
+				expect(mapping.findEnd(container, 0, 900).endContainer).toBe(late);
+			} finally {
+				restore();
+			}
+		});
+
+		it("should fall back at the end of the chapter when the last prepared nodes were removed", () => {
+			const { mapping, container, textNodes, restore } = setupFastPath("ltr", Array.from({ length: 10 }, (_, i) =>
+				i >= 7 ? { text: "removed", left: 0, right: 0 } : { text: "before", left: 100, right: 400 }));
+			try {
+				textNodes.slice(7).forEach(node => node.parentElement!.remove());
+				expect((mapping as any)._canvasFindNode(container, 0, 900, "end")).toBeNull();
+				expect(mapping.findEnd(container, 0, 900).endContainer).toBe(textNodes[6]);
 			} finally {
 				restore();
 			}
