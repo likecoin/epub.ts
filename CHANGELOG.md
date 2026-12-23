@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.5 (2026-12-24)
+
+### Bug fixes
+
+- The canvas fast path no longer reports a page start one or two words late. `Mapping` picks a word by unwrapped text width and accepted it whenever it started on the page, so when a text node began on the last line of the previous page the estimate could land past the first word. The estimated word now stands only if the one before it is off the page; otherwise the per-word DOM scan runs. Collapsed whitespace, which WebKit gives no layout box, is skipped when looking for that previous word
+- The canvas fast path no longer skips text nodes the DOM walk visits. `TextMeasurer.prepare()` left out nodes whose parent has `text-indent`, `letter-spacing` or `word-spacing`, and nodes with no computed `font` shorthand (as set by `font-variant-numeric`, `font-kerning`, `font-feature-settings` and similar), so the scan stepped over them and reported a page start or end several paragraphs off. `prepare()` now lists every text node the walk visits, and a fast-path match stands only if the node right before it was seen to miss, which also covers nodes added or removed after the list was cached
+- A page that starts on a text node with no rendered box falls back to the DOM walk. A `display: none` text node has an all-zero rect, and on any page after the first that was taken as proof every earlier node had missed, so the start or end could be reported a few text nodes late
+
 ## 0.7.4 (2026-11-14)
 
 ### Bug fixes
