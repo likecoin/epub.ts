@@ -508,6 +508,36 @@ describe("Mapping", () => {
 				document.body.removeChild(p);
 			}
 		});
+
+		it("should look past collapsed whitespace that has no layout box", () => {
+			// "b1" opens page two and the estimate points at "b2". WebKit gives
+			// the collapsed tabs before "b2" an all-zero rect.
+			const p = document.createElement("p");
+			p.style.font = "16px serif";
+			p.textContent = "a0 b1\n\t\tb2 b3";
+			document.body.appendChild(p);
+			const text = p.firstChild as Text;
+			const leftAt: Record<number, number> = { 0: 800, 2: 850, 3: 1050, 5: 1100, 8: 1150, 10: 1200, 11: 1250 };
+			const rectSpy = vi.spyOn(Range.prototype, "getBoundingClientRect").mockImplementation(function (this: Range): DOMRect {
+				if (text.data[this.startOffset] === "\t") {
+					return { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 } as DOMRect;
+				}
+				const left = leftAt[this.startOffset]!;
+				return { left, right: left + 50, top: 0, bottom: 20, width: 50, height: 20 } as DOMRect;
+			});
+			const measurer = new TextMeasurer();
+			const measureSpy = vi.spyOn(measurer, "measureText").mockImplementation(t => t.trim() ? 70 : 0);
+			const mapping = new Mapping(createMockLayout(), "ltr", "horizontal", false, measurer);
+			const nodePos = { left: 800, right: 1300, top: 0, bottom: 20 } as DOMRect;
+			try {
+				const start = mapping.findTextStartRange(text, 1000, 2000, nodePos);
+				expect(start.startOffset).toBe(3);
+			} finally {
+				rectSpy.mockRestore();
+				measureSpy.mockRestore();
+				document.body.removeChild(p);
+			}
+		});
 	});
 
 	describe("_canvasFindNode fast path", () => {
