@@ -704,6 +704,27 @@ describe("Mapping", () => {
 			}
 		});
 
+		it("should fall back when the window starts on a node with no rendered box", () => {
+			// Two 1000px pages. The hidden text counts toward the estimate but
+			// not the layout, so the window for the page boundary starts on the
+			// hidden node, past the first node of page two.
+			const { mapping, container, textNodes, restore } = setupFastPath("ltr", [
+				{ text: "page one", left: 50, right: 950 },
+				{ text: "page one", left: 50, right: 950 },
+				{ text: "page two", left: 1050, right: 1950 },
+				{ text: "hidden", left: 0, right: 0 },
+				...Array.from({ length: 10 }, () => ({ text: "page two", left: 1050, right: 1950 })),
+			], 2000);
+			try {
+				expect((mapping as any)._canvasFindNode(container, 1000, 2000, "start")).toBeNull();
+				expect(mapping.findStart(container, 1000, 2000).startContainer).toBe(textNodes[2]);
+				expect((mapping as any)._canvasFindNode(container, 0, 1000, "end")).toBeNull();
+				expect(mapping.findEnd(container, 0, 1000).endContainer).toBe(textNodes[1]);
+			} finally {
+				restore();
+			}
+		});
+
 		it("should fall back at the end of the chapter when a node was added after prepare()", () => {
 			const { mapping, container, textNodes, restore } = setupFastPath("ltr", Array.from({ length: 10 }, () =>
 				({ text: "before", left: 100, right: 400 })));
