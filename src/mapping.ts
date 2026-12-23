@@ -434,8 +434,15 @@ class Mapping {
 			if (!verifyFn(range.getBoundingClientRect())) continue;
 
 			// Widths ignore line wrapping, so the estimate can land past the
-			// first match. Only trust it if the segment before it misses.
-			if (i === segIdx && i > 0 && verifyFn(segmentRange(i - 1).getBoundingClientRect())) return null;
+			// first match. Only trust it if the nearest laid-out segment before
+			// it misses: collapsed whitespace has no box in WebKit and reads as
+			// an all-zero rect.
+			for (let j = i - 1; j >= 0; j--) {
+				const prev = segmentRange(j).getBoundingClientRect();
+				if (prev.width === 0 && prev.height === 0) continue;
+				if (verifyFn(prev)) return null;
+				break;
+			}
 			return range;
 		}
 
