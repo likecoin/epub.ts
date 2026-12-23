@@ -505,6 +505,10 @@ class Mapping {
 		// before it was seen to miss in this window (or it is the walk's first
 		// node): right/bottom monotonicity then rules out every earlier node.
 		// Otherwise return null to trigger the DOM walk fallback.
+		//
+		// A node with no box (display: none, or removed since prepare()) has
+		// a zero rect, which breaks that monotonicity: its miss says nothing
+		// about earlier nodes, so the scan falls back when it meets one.
 		const WINDOW_RADIUS = 3;
 		const lo = Math.max(0, idx - WINDOW_RADIUS);
 		const hi = Math.min(prepared.length - 1, idx + WINDOW_RADIUS);
@@ -523,6 +527,7 @@ class Mapping {
 		for (let ci = lo; ci <= hi; ci++) {
 			const candidate = prepared[ci]!;
 			const elPos = nodeBounds(candidate.node);
+			if (elPos.width === 0 && elPos.height === 0) return null;
 
 			if (this.horizontal && this.direction === "ltr") {
 				if (mode === "start") {
@@ -586,7 +591,7 @@ class Mapping {
 		// window was fully before end AND the last one is the walk's last
 		// node, the last prev is the correct answer (the column contains the
 		// rest of the document). Otherwise fall back.
-		if (mode === "end" && prevNode && prevElPos && hi === prepared.length - 1 && root.contains(prevNode) && walkNext(prevNode) === null) {
+		if (mode === "end" && prevNode && prevElPos && hi === prepared.length - 1 && walkNext(prevNode) === null) {
 			return { node: prevNode, nodePos: prevElPos };
 		}
 
