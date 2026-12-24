@@ -1027,10 +1027,7 @@ class DefaultViewManager implements IEventEmitter<DefaultManagerEvents> {
 
 	scrollBy(x: number, y: number, silent?: boolean): void {
 		const dir = this.settings.direction === "rtl" ? -1 : 1;
-
-		if(silent) {
-			this.ignore = true;
-		}
+		const before = silent ? this.scrollOffset() : undefined;
 
 		if(!this.settings.fullsize) {
 			if(x) this.container.scrollLeft += x * dir;
@@ -1038,13 +1035,12 @@ class DefaultViewManager implements IEventEmitter<DefaultManagerEvents> {
 		} else {
 			window.scrollBy(x * dir, y * dir);
 		}
+		if (before) this.ignoreScrollFrom(before, x !== 0 || y !== 0);
 		this._hasScrolled = true;
 	}
 
 	scrollTo(x: number, y: number, silent?: boolean): void {
-		if(silent) {
-			this.ignore = true;
-		}
+		const before = silent ? this.scrollOffset() : undefined;
 
 		if(!this.settings.fullsize) {
 			this.container.scrollLeft = x;
@@ -1052,7 +1048,35 @@ class DefaultViewManager implements IEventEmitter<DefaultManagerEvents> {
 		} else {
 			window.scrollTo(x,y);
 		}
+		if (before) this.ignoreScrollFrom(before, x !== before.left || y !== before.top);
 		this._hasScrolled = true;
+	}
+
+	private scrollOffset(): { left: number; top: number } {
+		return this.settings.fullsize
+			? { left: window.scrollX, top: window.scrollY }
+			: { left: this.container.scrollLeft, top: this.container.scrollTop };
+	}
+
+	/**
+	 * Set `ignore` for a silent scroll, but only when a scroll event is
+	 * expected to follow and clear it. A scroll that moves nothing fires none,
+	 * and the flag would then swallow the reader's next scroll instead.
+	 * @param before the scroll position before the scroll was issued
+	 * @param asked whether the scroll asked for a different position
+	 */
+	private ignoreScrollFrom(before: { left: number; top: number }, asked: boolean): void {
+		const now = this.scrollOffset();
+		const moved = now.left !== before.left || now.top !== before.top;
+		// A smooth scroll has not moved yet, and will if it asked to.
+		if (moved || (asked && this.scrollsSmoothly())) {
+			this.ignore = true;
+		}
+	}
+
+	private scrollsSmoothly(): boolean {
+		const scroller = this.settings.fullsize ? document.documentElement : this.container;
+		return window.getComputedStyle(scroller).scrollBehavior === "smooth";
 	}
 
 	onScroll(): void {

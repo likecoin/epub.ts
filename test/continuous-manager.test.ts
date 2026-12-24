@@ -786,6 +786,20 @@ describe("ContinuousViewManager", () => {
 		});
 	});
 
+	describe("silent scrolls", () => {
+		it("should pick up the reader's next scroll after a silent scroll that moved nothing", () => {
+			const manager = new ContinuousViewManager(createMockManagerOptions());
+			manager.render(document.createElement("div"), { width: 800, height: 600 });
+			manager._scrolled = vi.fn();
+
+			manager.scrollTo(0, 0, true);
+			manager.container.dispatchEvent(new Event("scroll"));
+
+			expect(manager._scrolled).toHaveBeenCalledTimes(1);
+			manager.destroy();
+		});
+	});
+
 	describe("pagehide handler", () => {
 		it("should set ignore and call destroy() on pagehide when persisted is false", () => {
 			const manager = new ContinuousViewManager(createMockManagerOptions());
