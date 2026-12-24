@@ -723,6 +723,40 @@ describe("Rendition", () => {
 			expect(rendition.reportLocation).toHaveBeenCalled();
 		});
 
+		it.each([
+			["a CFI", CFI],
+			["an href with a fragment", "chapter_001.xhtml#p60"],
+		])("re-applies %s passed to display() on a content reflow", async (_name, target) => {
+			const { rendition, section } = createRenditionWithManager();
+			const displayed = rendition.display(target);
+			await vi.advanceTimersByTimeAsync(100);
+			await displayed;
+			expect(rendition.manager.display).toHaveBeenCalledTimes(1);
+
+			rendition.onContentReflow();
+			await vi.advanceTimersByTimeAsync(100);
+
+			expect(rendition.manager.display).toHaveBeenCalledTimes(2);
+			expect(rendition.manager.display).toHaveBeenLastCalledWith(section, target);
+			expect(rendition.reportLocation).toHaveBeenCalledTimes(2);
+		});
+
+		it.each([
+			["an href without a fragment", "chapter_001.xhtml"],
+			["a spine item id", "#chapter_001"],
+		])("does not re-anchor %s", async (_name, target) => {
+			const { rendition } = createRenditionWithManager();
+			rendition._armReanchor(CFI);
+			const displayed = rendition.display(target);
+			await vi.advanceTimersByTimeAsync(100);
+			await displayed;
+
+			rendition.onContentReflow();
+			await vi.advanceTimersByTimeAsync(100);
+
+			expect(rendition.manager.display).toHaveBeenCalledTimes(1);
+		});
+
 		it("does nothing once the re-anchor window has expired", async () => {
 			const { rendition } = createRenditionWithManager();
 			rendition._armReanchor(CFI);

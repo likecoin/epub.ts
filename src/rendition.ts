@@ -21,9 +21,9 @@ import type Views from "./managers/helpers/views";
 import DefaultViewManager from "./managers/default/index";
 import ContinuousViewManager from "./managers/continuous/index";
 
-// How long after a CFI display we keep re-anchoring on content reflow, and how
-// long we coalesce a burst of reflows (e.g. several images loading) before
-// re-applying the anchor. See onContentReflow().
+// How long after displaying a CFI or href#fragment we keep re-anchoring on
+// content reflow, and how long we coalesce a burst of reflows (e.g. several
+// images loading) before re-applying the anchor. See onContentReflow().
 const REANCHOR_WINDOW = 2500;
 const REANCHOR_DEBOUNCE = 50;
 
@@ -97,11 +97,12 @@ class Rendition implements IEventEmitter<RenditionEvents> {
 	_layout: Layout | undefined;
 	displaying: defer<Section | undefined> | undefined;
 
-	// After a CFI display, the section can still reflow (late-loading images, web
-	// fonts, or theme CSS injected by the host). The first moveTo() then clamps a
-	// deep target to the last *currently* measured page, stranding the reader an
-	// early page before where they actually were. We re-run the anchor on each
-	// content reflow for a short window so the restore settles on the real target.
+	// After displaying a CFI or href#fragment, the section can still reflow
+	// (late-loading images, web fonts, or theme CSS injected by the host). The
+	// first moveTo() then clamps a deep target to the last *currently* measured
+	// page, stranding the reader an early page before where they actually were. We
+	// re-run the anchor on each content reflow for a short window so the restore
+	// settles on the real target.
 	_reanchorCfi: string | undefined;
 	_reanchorUntil = 0;
 	_reanchorTimer: ReturnType<typeof setTimeout> | undefined;
@@ -430,10 +431,12 @@ class Rendition implements IEventEmitter<RenditionEvents> {
 			return displayed;
 		}
 
-		// Arm re-anchoring for CFI targets so a later content reflow can correct
-		// a clamped restore (target may now be a CFI even when the original
-		// argument was a percentage, resolved above).
-		if (this.epubcfi.isCfiString(target)) {
+		// Arm re-anchoring for targets inside a section, a CFI or an href with a
+		// fragment, so a later content reflow can correct where they landed
+		// (target may now be a CFI even when the original argument was a
+		// percentage, resolved above). A leading `#` is a spine item id, not a
+		// fragment.
+		if (this.epubcfi.isCfiString(target) || (typeof target === "string" && target.indexOf("#") > 0)) {
 			this._armReanchor(target as string);
 		} else {
 			this._disarmReanchor();
@@ -586,8 +589,9 @@ class Rendition implements IEventEmitter<RenditionEvents> {
 	}
 
 	/**
-	 * Remember a CFI target so content reflows can re-anchor to it. Opens a
-	 * short window after the display call during which onContentReflow() acts.
+	 * Remember a CFI or href#fragment target so content reflows can re-anchor
+	 * to it. Opens a short window after the display call during which
+	 * onContentReflow() acts.
 	 * @private
 	 */
 	_armReanchor(cfi: string): void {
@@ -611,7 +615,7 @@ class Rendition implements IEventEmitter<RenditionEvents> {
 
 	/**
 	 * Content (not the viewport) reflowed. The first display anchored against an
-	 * under-measured layout, so a deep CFI may have been clamped to an earlier
+	 * under-measured layout, so a deep target may have been clamped to an earlier
 	 * page; re-apply the original target and re-report so consumers persist the
 	 * corrected location rather than the clamped one.
 	 * @private
