@@ -1,10 +1,11 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import DefaultViewManager from "../src/managers/default/index";
 import type { ManagerOptions, ViewSettings } from "../src/types";
 import type Section from "../src/section";
 import type IframeView from "../src/managers/views/iframe";
 import type Layout from "../src/layout";
 import Queue from "../src/utils/queue";
+import { EVENTS } from "../src/utils/constants";
 
 function createMockManagerOptions(overrides?: Partial<ManagerOptions>): ManagerOptions {
 	return {
@@ -350,6 +351,152 @@ describe("DefaultViewManager", () => {
 		} as unknown as Layout;
 		return manager;
 	}
+
+	// `ignore` hides the scroll a silent scrollTo()/scrollBy() causes, and only
+	// that scroll's own events clear it. A silent scroll that moves nothing
+	// causes none, so it must not set the flag.
+	describe("silent scrolls", () => {
+		type Scroll = (manager: DefaultViewManager) => void;
+
+		const onWindow: DefaultViewManager[] = [];
+		afterEach(() => {
+			while (onWindow.length) onWindow.pop()!.destroy();
+			setWindowScroll(0, 0);
+			vi.restoreAllMocks();
+		});
+
+		function listen(manager: DefaultViewManager): { scroll: ReturnType<typeof vi.fn>; scrolled: ReturnType<typeof vi.fn> } {
+			const scroll = vi.fn();
+			const scrolled = vi.fn();
+			manager.on(EVENTS.MANAGERS.SCROLL, scroll);
+			manager.on(EVENTS.MANAGERS.SCROLLED, scrolled);
+			return { scroll, scrolled };
+		}
+
+		function fireScroll(target: EventTarget): void {
+			target.dispatchEvent(new Event("scroll"));
+			target.dispatchEvent(new Event("scrollend"));
+		}
+
+		// A container at the end of its range: the write is clamped away.
+		function pinContainerScroll(manager: DefaultViewManager): void {
+			for (const side of ["scrollTop", "scrollLeft"]) {
+				Object.defineProperty(manager.container, side, { get: () => 0, set: () => {}, configurable: true });
+			}
+		}
+
+		function scrollSmoothly(scroller: Element): void {
+			vi.spyOn(window, "getComputedStyle").mockImplementation((el) => (
+				{ scrollBehavior: el === scroller ? "smooth" : "auto" } as CSSStyleDeclaration
+			));
+		}
+
+		function setWindowScroll(left: number, top: number): void {
+			Object.defineProperty(window, "scrollX", { value: left, configurable: true, writable: true });
+			Object.defineProperty(window, "scrollY", { value: top, configurable: true, writable: true });
+		}
+
+		// jsdom has no window.scrollTo(). `moves` is false for a scroll that
+		// is clamped away or, under smooth scrolling, has not started yet.
+		function createWindowManager(moves: boolean): DefaultViewManager {
+			const manager = new DefaultViewManager(createMockManagerOptions({
+				settings: { fullsize: undefined } as any,
+			}));
+			manager.render(document.body, { width: 800, height: 600 });
+			onWindow.push(manager);
+			vi.spyOn(window, "scrollTo").mockImplementation(((x: number, y: number): void => {
+				if (moves) setWindowScroll(x, y);
+			}) as typeof window.scrollTo);
+			return manager;
+		}
+
+		const movesNothing: [string, Scroll][] = [
+			["scrollTo() to the current position", (manager): void => manager.scrollTo(0, 0, true)],
+			["scrollBy() of nothing", (manager): void => manager.scrollBy(0, 0, true)],
+			["clear() at the top", (manager): void => manager.clear()],
+			["clamped scrollTo()", (manager): void => { pinContainerScroll(manager); manager.scrollTo(0, 500, true); }],
+			["clamped scrollBy()", (manager): void => { pinContainerScroll(manager); manager.scrollBy(0, 500, true); }],
+			["smooth scrollTo() to the current position", (manager): void => { scrollSmoothly(manager.container); manager.scrollTo(0, 0, true); }],
+		];
+
+		const moves: [string, Scroll][] = [
+			["scrollTo()", (manager): void => manager.scrollTo(0, 50, true)],
+			["scrollBy()", (manager): void => manager.scrollBy(0, 50, true)],
+			["horizontal scrollBy()", (manager): void => manager.scrollBy(50, 0, true)],
+			// A smooth scroll has not moved by the time the call returns.
+			["smooth scrollTo()", (manager): void => { scrollSmoothly(manager.container); pinContainerScroll(manager); manager.scrollTo(0, 500, true); }],
+			["smooth scrollBy()", (manager): void => { scrollSmoothly(manager.container); pinContainerScroll(manager); manager.scrollBy(0, 500, true); }],
+		];
+
+		it.each(movesNothing)("should report the reader's next scroll after a silent %s", (_name, silentScroll) => {
+			const manager = createManager();
+			const { scroll, scrolled } = listen(manager);
+
+			silentScroll(manager);
+			fireScroll(manager.container);
+
+			expect(scroll).toHaveBeenCalledTimes(1);
+			expect(scrolled).toHaveBeenCalledTimes(1);
+		});
+
+		it.each(moves)("should hide the scroll a silent %s causes and report the next one", (_name, silentScroll) => {
+			const manager = createManager();
+			const { scroll, scrolled } = listen(manager);
+
+			silentScroll(manager);
+			fireScroll(manager.container);
+
+			expect(scroll).not.toHaveBeenCalled();
+			expect(scrolled).not.toHaveBeenCalled();
+
+			fireScroll(manager.container);
+
+			expect(scroll).toHaveBeenCalledTimes(1);
+			expect(scrolled).toHaveBeenCalledTimes(1);
+		});
+
+		it("should report the reader's next scroll where there is no scrollend", () => {
+			const manager = createManager();
+			manager._onScrollEnd = undefined;
+			const { scroll } = listen(manager);
+
+			manager.clear();
+			manager.container.dispatchEvent(new Event("scroll"));
+
+			expect(scroll).toHaveBeenCalledTimes(1);
+		});
+
+		it("should report the reader's next scroll when the window is the scroller", () => {
+			const manager = createWindowManager(false);
+			const { scroll, scrolled } = listen(manager);
+
+			manager.scrollTo(0, 500, true);
+			fireScroll(window);
+
+			expect(scroll).toHaveBeenCalledTimes(1);
+			expect(scrolled).toHaveBeenCalledTimes(1);
+		});
+
+		it.each([
+			["a silent scroll", true, (): void => {}],
+			["a silent smooth scroll", false, (): void => scrollSmoothly(document.documentElement)],
+		])("should hide %s of the window and report the next one", (_name, moves, prepare) => {
+			const manager = createWindowManager(moves);
+			const { scroll, scrolled } = listen(manager);
+			prepare();
+
+			manager.scrollTo(0, 500, true);
+			fireScroll(window);
+
+			expect(scroll).not.toHaveBeenCalled();
+			expect(scrolled).not.toHaveBeenCalled();
+
+			fireScroll(window);
+
+			expect(scroll).toHaveBeenCalledTimes(1);
+			expect(scrolled).toHaveBeenCalledTimes(1);
+		});
+	});
 
 	// display() settles a deferred from a promise chain: any unsettled link hangs
 	// the caller and the queue waiting behind it.
